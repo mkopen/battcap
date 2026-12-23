@@ -1,7 +1,7 @@
 # battcap
 
-Stops a MacBook from charging past the level you choose, from the command line.
-It changes the setting and exits: no background service, no updater, no network access.
+Limit your MacBook's battery charging to 80%, or another level you choose, from the command line.
+battcap is a small charge limiter for macOS that changes the setting and exits: no background service, no updater, no network access.
 
 ```
 $ battcap
