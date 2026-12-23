@@ -21,7 +21,7 @@ Limit    80%, on, the battery is above it and won't charge
 | Apple silicon | Any other version | None | Not supported, update to macOS 26.4 or later |
 
 "Should work" has only been tested in simulation.
-If you try one of those, please open an issue and say how it went.
+If you try one of those, please [say how it went](docs/CONTRIBUTING.md#tell-us-how-it-works-on-your-mac).
 
 ## Install
 
@@ -56,6 +56,10 @@ battcap asks for your password when your Mac needs admin access for a change.
 - On macOS 26.4 or later, System Settings > Battery changes the same limit, so the last change wins.
 - On older versions and on Intel, a restart can clear the limit. Run `battcap` to check.
 - On Intel, the battery can end up about 3% above the limit, so use 77 to stop near 80%.
+
+## Contributing
+
+Reports from other Macs and code changes are welcome, see the [contributing guide](docs/CONTRIBUTING.md).
 
 ## License
 
