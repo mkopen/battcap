@@ -5,11 +5,12 @@
 This is the most useful help, because only an M2 Pro on macOS 27 is confirmed so far.
 [Open an issue](https://github.com/mkopen/battcap/issues/new) with:
 
-- Your MacBook model and macOS version
+- What `battcap check` prints, which includes your Mac model and macOS version
 - The limit you set, and what `battcap` prints while plugged in
 - Whether charging stopped at the limit, and whether `battcap off` removed it
 
 Reports that it failed are just as useful.
+If you run a macOS beta, `battcap check` there tells us early what the next version breaks.
 
 ## Change the code
 

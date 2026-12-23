@@ -11,6 +11,7 @@
  */
 #include "backend.h"
 #include "battlimit.h"
+#include "mac.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
@@ -20,7 +21,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/sysctl.h>
 #include <unistd.h>
 
 #define POWERUI "/System/Library/PrivateFrameworks/PowerUI.framework/PowerUI"
@@ -29,10 +29,6 @@
 
 /* The only macOS release whose settings format has been checked. */
 #define EXACT_MACOS_MAJOR 27
-
-#define NOT_BUILT_IN \
-    "this macOS version has no built-in charge limit that battcap knows, " \
-    "that needs macOS 26.4 or later on Apple silicon"
 
 typedef CFErrorRef *error_out;
 
@@ -50,12 +46,25 @@ static const method PRESETS = {"availableChargeLimitsWithError:", "@@:^@"};
 static const method ENABLE = {"enableMCL:", "B@:^@"};
 static const method DISABLE = {"disableMCL:", "B@:^@"};
 
+static const method *const METHODS[] = {&INIT,      &SUPPORTED, &ENABLED, &GET_LIMIT,
+                                        &SET_LIMIT, &PRESETS,   &ENABLE,  &DISABLE};
+#define METHOD_COUNT (sizeof METHODS / sizeof *METHODS)
+
 /* Lives until the process exits. */
 static id client;
 
-static bool has_method(Class class, method m) {
+static Class find_class(void) {
+    return dlopen(POWERUI, RTLD_LAZY) == NULL ? NULL : (Class)objc_getClass("PowerUISmartChargeClient");
+}
+
+/* NULL if the method is gone. */
+static const char *find_types(Class class, method m) {
     Method found = class_getInstanceMethod(class, sel_registerName(m.name));
-    const char *types = found == NULL ? NULL : method_getTypeEncoding(found);
+    return found == NULL ? NULL : method_getTypeEncoding(found);
+}
+
+static bool has_method(Class class, method m) {
+    const char *types = find_types(class, m);
     if (types == NULL) return false;
     const char *want = m.types;
     for (; *types != '\0'; types++) {
@@ -66,15 +75,28 @@ static bool has_method(Class class, method m) {
     return *want == '\0';
 }
 
+/* The built-in limit came with macOS 26.4, so before that it was never there. */
+static bool fail_missing(bc_error *err) {
+    bc_mac mac = bc_this_mac();
+    if (!mac.apple_silicon || mac.major < 26 || (mac.major == 26 && mac.minor < 4)) {
+        return bc_fail(err, "Apple's built-in charge limit needs macOS 26.4 or later on Apple silicon");
+    }
+#if !defined(__arm64__)
+    return bc_fail(err, "battcap was built for Intel, build it again with `arch -arm64 make -B`");
+#else
+    return bc_fail(err,
+                   "macOS %s changed the part that battcap uses to set the limit, "
+                   "but you can still set one in System Settings > Battery",
+                   mac.macos);
+#endif
+}
+
 static bool connect_client(bc_error *err) {
-    static const method *const all[] = {&INIT,    &SUPPORTED, &ENABLED, &GET_LIMIT,
-                                        &SET_LIMIT, &PRESETS, &ENABLE,  &DISABLE};
     if (client != NULL) return true;
-    if (dlopen(POWERUI, RTLD_LAZY) == NULL) return bc_fail(err, NOT_BUILT_IN);
-    Class class = (Class)objc_getClass("PowerUISmartChargeClient");
-    if (class == NULL) return bc_fail(err, "macOS no longer provides its charge limit client");
-    for (size_t i = 0; i < sizeof all / sizeof *all; i++) {
-        if (!has_method(class, *all[i])) return bc_fail(err, NOT_BUILT_IN);
+    Class class = find_class();
+    if (class == NULL) return fail_missing(err);
+    for (size_t i = 0; i < METHOD_COUNT; i++) {
+        if (!has_method(class, *METHODS[i])) return fail_missing(err);
     }
     id object = ((id(*)(Class, SEL))objc_msgSend)(class, sel_registerName("alloc"));
     client = ((id(*)(id, SEL, CFStringRef))objc_msgSend)(object, sel_registerName(INIT.name), CFSTR("battcap"));
@@ -103,38 +125,41 @@ static bool powerui_probe(void *ctx, bc_error *err) {
     return true;
 }
 
-/* Whether `limit` is one of the levels in System Settings. */
-static bool is_preset(int limit, bool *preset, bc_error *err) {
+/* The levels in System Settings, as one bit for each percent. */
+typedef struct {
+    bool has[101];
+} levels;
+
+static bool read_presets(levels *presets, bc_error *err) {
     CFErrorRef cause = NULL;
-    *preset = false;
+    *presets = (levels){0};
     CFArrayRef list = ((CFArrayRef(*)(id, SEL, error_out))objc_msgSend)(client, sel_registerName(PRESETS.name), &cause);
     if (list == NULL || cause != NULL) return fail_with(err, "list its charge limits", cause);
     for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
         CFTypeRef item = CFArrayGetValueAtIndex(list, i);
         int value;
-        if (CFGetTypeID(item) != CFNumberGetTypeID() || !CFNumberGetValue(item, kCFNumberIntType, &value)) {
+        if (CFGetTypeID(item) != CFNumberGetTypeID() || !CFNumberGetValue(item, kCFNumberIntType, &value) ||
+            value < 0 || value > 100) {
             return bc_fail(err, "macOS listed its charge limits in an unknown format");
         }
-        if (value == limit) *preset = true;
+        presets->has[value] = true;
     }
     return true;
 }
 
 static bool has_exact(void) {
-    char version[32] = "";
-    size_t size = sizeof version;
-    if (sysctlbyname("kern.osproductversion", version, &size, NULL, 0) != 0) return false;
-    return atoi(version) == EXACT_MACOS_MAJOR;
+    return bc_this_mac().major == EXACT_MACOS_MAJOR;
 }
 
 static bc_access powerui_access(void *ctx, int limit, bc_error *err) {
-    bool preset = false;
+    levels presets;
     (void)ctx;
     if (limit == 100) return BC_ACCESS_FREE;
-    if (!is_preset(limit, &preset, err)) return BC_ACCESS_NONE;
-    if (preset) return BC_ACCESS_FREE;
+    if (!read_presets(&presets, err)) return BC_ACCESS_NONE;
+    if (presets.has[limit]) return BC_ACCESS_FREE;
     if (has_exact()) return BC_ACCESS_ADMIN;
-    bc_fail(err, "this macOS version cannot set %d%%, only the levels in System Settings", limit);
+    bc_fail(err, "on macOS %s battcap can only set the levels in System Settings, not %d%%", bc_this_mac().macos,
+            limit);
     return BC_ACCESS_NONE;
 }
 
@@ -207,15 +232,71 @@ static bool set_exact(int limit, bc_error *err) {
 }
 
 static bool powerui_set(void *ctx, int limit, bc_error *err) {
-    bool preset = false;
+    levels presets;
     (void)ctx;
-    if (!is_preset(limit, &preset, err)) return false;
-    return preset ? set_preset(limit, err) : set_exact(limit, err);
+    if (!read_presets(&presets, err)) return false;
+    return presets.has[limit] ? set_preset(limit, err) : set_exact(limit, err);
+}
+
+static bool powerui_check(void *ctx, FILE *out) {
+    levels presets;
+    bc_state state;
+    bc_error err;
+    int limit = 0;
+    size_t good = 0;
+
+    fputs("\nApple's built-in limit\n", out);
+    Class class = find_class();
+    if (class == NULL) {
+        fputs("  no  PowerUI charge limit client\n", out);
+        return false;
+    }
+    fputs("  ok  PowerUI charge limit client\n", out);
+    for (size_t i = 0; i < METHOD_COUNT; i++) {
+        const char *types = find_types(class, *METHODS[i]);
+        if (has_method(class, *METHODS[i])) {
+            good++;
+        } else {
+            fprintf(out, "  no  %s is %s, expected %s\n", METHODS[i]->name, types == NULL ? "gone" : types,
+                    METHODS[i]->types);
+        }
+    }
+    fprintf(out, "  %s  %zu of %zu methods as expected\n", good == METHOD_COUNT ? "ok" : "no", good, METHOD_COUNT);
+    if (good != METHOD_COUNT) return false;
+
+    if (!powerui_probe(ctx, &err) || !read_presets(&presets, &err) || !powerui_get(ctx, &state, &err)) {
+        fprintf(out, "  no  %s\n", err.text);
+        return false;
+    }
+    fputs("  ok  levels without a password:", out);
+    for (int i = 0; i < 100; i++) {
+        if (presets.has[i]) fprintf(out, " %d", i);
+    }
+    fputs(has_exact() ? "\n  ok  other levels, with a password\n"
+                      : "\n  --  other levels, which battcap can't set on this macOS version\n",
+          out);
+    if (state.enabled) {
+        fprintf(out, "  ok  limit reads as %d%%\n", state.limit);
+    } else {
+        fputs("  ok  limit reads as off\n", out);
+    }
+    switch (powerui_active(ctx, &limit)) {
+    case BC_ACTIVE_YES:
+        fprintf(out, "  ok  macOS is applying %d%%\n", limit);
+        return true;
+    case BC_ACTIVE_NO:
+        fputs("  ok  macOS is applying no limit right now\n", out);
+        return true;
+    default:
+        fputs("  no  can't tell which limit macOS is applying\n", out);
+        return false;
+    }
 }
 
 const bc_backend *bc_powerui_backend(void) {
     static const bc_backend backend = {
         .probe = powerui_probe,
+        .check = powerui_check,
         .access = powerui_access,
         .get = powerui_get,
         .active = powerui_active,

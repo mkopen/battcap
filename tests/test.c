@@ -332,6 +332,26 @@ static void test_smc_failures(void) {
     CHECK(bc_set_limit(&b, 60, true, &err) == BC_FAILED && odd.log[0] == '\0');
 }
 
+static void test_smc_check(void) {
+    chip intel = CHIP({"BCLM", 1, {77}}), toggles = CHIP({"CHTE", 4, {0}}), empty = CHIP({0});
+    bc_smc smc = {&intel, chip_read, chip_write};
+    bc_backend b = bc_smc_backend(&smc);
+    char text[512] = "";
+    FILE *out = fmemopen(text, sizeof text, "w");
+
+    CHECK(b.check(b.ctx, out));
+    fflush(out);
+    CHECK(strstr(text, "found: BCLM\n") != NULL && strstr(text, "ok  limit reads as 77%") != NULL);
+    smc.ctx = &toggles;
+    CHECK(!b.check(b.ctx, out));
+    smc.ctx = &empty;
+    CHECK(!b.check(b.ctx, out));
+    fclose(out);
+    CHECK(strstr(text, "found: CHTE\n  no  the charging chip needs a background") != NULL);
+    CHECK(strstr(text, "found: none\n") != NULL);
+    CHECK(intel.log[0] == '\0' && toggles.log[0] == '\0');
+}
+
 static void test_find_backend(void) {
     fake builtin = {0}, no_builtin = {.unsupported = true};
     chip intel = CHIP({"BCLM", 1, {100}}), toggles = CHIP({"CH0B", 1, {0}}), tahoe = CHIP({"CHTE", 4, {0}});
@@ -383,6 +403,7 @@ int main(void) {
     test_describe();
     test_smc_generations();
     test_smc_failures();
+    test_smc_check();
     test_find_backend();
     test_parse_limit();
     test_preset_needs_no_admin();

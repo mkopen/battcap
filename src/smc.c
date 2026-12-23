@@ -37,9 +37,9 @@ static bool smc_probe(void *ctx, bc_error *err) {
     const bc_smc *smc = ctx;
     if (find_generation(smc) != NO_LIMIT) return true;
     if (has(smc, "CHTE", 4) || has(smc, "CH0B", 1)) {
-        return bc_fail(err, "its charging chip needs a background program to hold a limit, which battcap does not use");
+        return bc_fail(err, "the charging chip needs a background program to hold a limit, which battcap does not use");
     }
-    return bc_fail(err, "its charging chip has no limit that battcap can use");
+    return bc_fail(err, "the charging chip has no limit that battcap can use");
 }
 
 static bc_access smc_access(void *ctx, int limit, bc_error *err) {
@@ -136,10 +136,39 @@ static bool smc_disable(void *ctx, bc_error *err) {
     return ok || bc_fail(err, "the charging chip did not remove the limit");
 }
 
+static bool smc_check(void *ctx, FILE *out) {
+    static const struct {
+        const char *key;
+        size_t size;
+    } known[] = {{"bfF0", 1}, {"bfD0", 4}, {"bfE0", 4}, {"CHWA", 1}, {"BCLM", 1}, {"CHTE", 4}, {"CH0B", 1}};
+    bc_state state;
+    bc_error err;
+    bool any = false;
+
+    fputs("\nCharging chip\n  --  settings found:", out);
+    for (size_t i = 0; i < sizeof known / sizeof *known; i++) {
+        if (!has(ctx, known[i].key, known[i].size)) continue;
+        fprintf(out, " %s", known[i].key);
+        any = true;
+    }
+    fputs(any ? "\n" : " none\n", out);
+    if (!smc_probe(ctx, &err) || !smc_get(ctx, &state, &err)) {
+        fprintf(out, "  no  %s\n", err.text);
+        return false;
+    }
+    if (state.enabled) {
+        fprintf(out, "  ok  limit reads as %d%%\n", state.limit);
+    } else {
+        fputs("  ok  limit reads as off\n", out);
+    }
+    return true;
+}
+
 bc_backend bc_smc_backend(const bc_smc *smc) {
     return (bc_backend){
         .ctx = (void *)(uintptr_t)smc,
         .probe = smc_probe,
+        .check = smc_check,
         .access = smc_access,
         .get = smc_get,
         .active = smc_active,

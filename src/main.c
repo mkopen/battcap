@@ -1,6 +1,7 @@
 #include "battery.h"
 #include "describe.h"
 #include "limit.h"
+#include "mac.h"
 #include "smc.h"
 
 #include <mach-o/dyld.h>
@@ -11,7 +12,8 @@
 #include <sys/param.h>
 #include <unistd.h>
 
-#define VERSION "0.3.0"
+#define VERSION "0.4.0"
+#define ISSUES "https://github.com/mkopen/battcap/issues"
 
 enum { EXIT_USAGE = 2 };
 
@@ -21,6 +23,7 @@ static const char USAGE[] =
     "  battcap          Show the battery and the limit\n"
     "  battcap 80       Stop charging at 80%\n"
     "  battcap off      Remove the limit\n"
+    "  battcap check    See if battcap still works after a macOS update\n"
     "  battcap help     Show this help\n"
     "  battcap version  Show the version\n"
     "\n"
@@ -99,20 +102,49 @@ static int set_limit(const bc_backend *b, int limit) {
     return result;
 }
 
-/* Runs `action`, which is a limit, or 0 for the status. */
-static int run(int action) {
+/* Read-only. The output is meant to be posted in public. */
+static int check(const bc_backend *const *all, size_t count) {
+    bc_mac mac = bc_this_mac();
+    bc_error err;
+    bool ok = false;
+
+    printf("battcap %s on %s (%s), macOS %s (%s)\n", VERSION, mac.model, mac.apple_silicon ? "Apple silicon" : "Intel",
+           mac.macos, mac.build);
+    const bc_backend *used = bc_find_backend(all, count, &err);
+    for (size_t i = 0; i < count; i++) {
+        bool good = all[i]->check(all[i]->ctx, stdout);
+        if (all[i] == used) {
+            ok = good;
+            break;
+        }
+    }
+    if (ok) {
+        puts("\nEverything battcap needs on this Mac is there.");
+        return EXIT_SUCCESS;
+    }
+    if (used == NULL) printf("\nbattcap can't limit charging on this Mac:\n%s\n", err.text);
+    puts("\nIf the README lists this Mac as working, please report this with everything above:\n" ISSUES);
+    return EXIT_FAILURE;
+}
+
+typedef enum { STATUS, SET, CHECK } action;
+
+/* `limit` is only read for SET. */
+static int run(action what, int limit) {
     bc_backend smc = bc_smc_backend(bc_smc_hardware());
     const bc_backend *const all[] = {bc_powerui_backend(), &smc};
+    const size_t count = sizeof all / sizeof *all;
     bc_battery battery;
     bc_error err;
 
     if (!bc_read_battery(&battery)) return fail("this Mac has no battery");
-    const bc_backend *b = bc_find_backend(all, sizeof all / sizeof *all, &err);
+    if (what == CHECK) return check(all, count);
+    const bc_backend *b = bc_find_backend(all, count, &err);
     if (b == NULL) {
-        fprintf(stderr, "battcap can't limit charging on this Mac:\n%s\nThe README lists which Macs work.\n", err.text);
+        fprintf(stderr, "battcap can't limit charging on this Mac:\n%s\nRun `battcap check` for details.\n", err.text);
         return EXIT_FAILURE;
     }
-    return action == 0 ? show_status(b) : set_limit(b, action);
+    return what == SET ? set_limit(b, limit) : show_status(b);
 }
 
 int main(int argc, char **argv) {
@@ -126,9 +158,10 @@ int main(int argc, char **argv) {
     }
     const char *command = argc == 1 ? "status" : argc == 2 ? argv[1] : "";
 
-    if (bc_parse_limit(command, &limit)) return run(limit);
-    if (strcmp(command, "off") == 0) return run(100);
-    if (strcmp(command, "status") == 0) return run(0);
+    if (bc_parse_limit(command, &limit)) return run(SET, limit);
+    if (strcmp(command, "off") == 0) return run(SET, 100);
+    if (strcmp(command, "status") == 0) return run(STATUS, 0);
+    if (strcmp(command, "check") == 0) return run(CHECK, 0);
     if (strcmp(command, "version") == 0 || strcmp(command, "--version") == 0) {
         puts("battcap " VERSION);
         return EXIT_SUCCESS;

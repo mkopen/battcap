@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 
 #define BC_ERR_LEN 512
 
@@ -41,6 +42,12 @@ typedef struct bc_backend {
 
     /* Fails with the reason when this Mac cannot be controlled. Read-only. */
     bool (*probe)(void *ctx, bc_error *err);
+    /*
+     * Prints whether each part it relies on is still there, and returns whether
+     * all of them are. Read-only. People post this in public, so it must not
+     * print anything personal.
+     */
+    bool (*check)(void *ctx, FILE *out);
     /* What it takes to set `limit`, or to remove it for 100. Read-only. */
     bc_access (*access)(void *ctx, int limit, bc_error *err);
 
