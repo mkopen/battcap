@@ -383,6 +383,8 @@ static void test_describe(void) {
         {{95, false, false}, {true, 80}, BC_ACTIVE_YES, 80, "80%, applies when you plug in"},
         {{95, true, false}, {true, 80}, BC_ACTIVE_YES, 80, "80%, on, the battery is above it and won't charge"},
         {{80, true, false}, {true, 80}, BC_ACTIVE_YES, 80, "80%, on, holding there"},
+        {{77, true, false}, {true, 80}, BC_ACTIVE_YES, 80, "80%, on, battery is below it"},
+        {{80, true, true}, {true, 80}, BC_ACTIVE_YES, 80, "80%, on, charging will stop there"},
         {{50, true, true}, {true, 80}, BC_ACTIVE_YES, 80, "80%, on, charging will stop there"},
         {{90, true, true}, {true, 80}, BC_ACTIVE_YES, 80, "80%, on, but macOS is charging past it"},
         {{95, true, false}, {true, 60}, BC_ACTIVE_YES, 80, "60%, set, macOS can take a few minutes"},

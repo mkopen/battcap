@@ -15,10 +15,13 @@ static const char *explain(const bc_battery *battery, int limit, bc_active activ
     if (active == BC_ACTIVE_UNKNOWN) return "set, but battcap can't tell if macOS is applying it";
     if (active == BC_ACTIVE_NO || active_limit != limit) return "set, macOS can take a few minutes to apply it";
     if (battery->charging) {
-        return battery->percent >= limit ? "on, but macOS is charging past it, which it sometimes does"
-                                         : "on, charging will stop there";
+        return battery->percent > limit ? "on, but macOS is charging past it, which it sometimes does"
+                                        : "on, charging will stop there";
     }
-    return battery->percent > limit ? "on, the battery is above it and won't charge" : "on, holding there";
+    if (battery->percent > limit) return "on, the battery is above it and won't charge";
+    /* macOS takes about a minute to start, and can also stop a few percent short. */
+    if (battery->percent < limit) return "on, battery is below it";
+    return "on, holding there";
 }
 
 void bc_describe_limit(const bc_battery *battery, const bc_state *state, bc_active active, int active_limit, char *text,
