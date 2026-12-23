@@ -22,6 +22,7 @@ Limit    80%, on, the battery is above it and won't charge
 
 "Should work" has only been tested in simulation.
 If you try one of those, please [say how it went](docs/CONTRIBUTING.md#tell-us-how-it-works-on-your-mac).
+Intel and older versions of macOS have [a few differences](docs/HOW-IT-WORKS.md#older-versions-and-intel).
 
 ## Install
 
@@ -54,21 +55,12 @@ battcap asks for your password when your Mac needs admin access for a change.
 - On battery power, macOS may wait until you plug in before it applies a new limit.
 - If the battery is above the limit, macOS may run it down to the limit while plugged in.
 - macOS sometimes charges to 100% anyway, to keep its battery estimates accurate.
-- On macOS 26.4 or later, System Settings > Battery changes the same limit, so the last change wins.
-- On older versions and on Intel, a restart can clear the limit. Run `battcap` to check.
-- On Intel, the battery can end up about 3% above the limit, so use 77 to stop near 80%.
+- After a macOS update, run `battcap check`. If it finds a problem, see [what to do](docs/HOW-IT-WORKS.md#if-a-macos-update-breaks-it).
 
-## If a macOS update breaks it
+## More
 
-Apple has no public way to set the limit, so battcap relies on parts of macOS that an update can change.
-After an update, run `battcap check`. It changes nothing, and shows if those parts are still there.
-
-If something is missing, [open an issue](https://github.com/mkopen/battcap/issues/new) and paste what it prints. It contains no names or serial numbers.
-On macOS 26.4 or later, you can still set a limit in System Settings > Battery, or with the "Set Battery Charge Limit" action in the Shortcuts app.
-
-## Contributing
-
-Reports from other Macs and code changes are welcome, see the [contributing guide](docs/CONTRIBUTING.md).
+- [How battcap works](docs/HOW-IT-WORKS.md)
+- [Contributing](docs/CONTRIBUTING.md): reports from other Macs and code changes are welcome
 
 ## License
 
